@@ -1,0 +1,202 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Windows.Forms;
+
+static class InstallerProgram {
+  static Mutex mutex;
+
+  [STAThread]
+  static void Main() {
+    bool created;
+    mutex = new Mutex(true, "ThreeFingerDrag.Installer.Final", out created);
+    if (!created) {
+      MessageBox.Show("The installer is already running.", "ThreeFingerDrag");
+      return;
+    }
+    Application.EnableVisualStyles();
+    Application.SetCompatibleTextRenderingDefault(false);
+    Application.Run(new InstallerForm());
+    try { mutex.ReleaseMutex(); } catch { }
+  }
+}
+
+class InstallerForm : Form {
+  TextBox pathBox = new TextBox();
+  Label status = new Label();
+  Button install = new Button();
+  Button browse = new Button();
+  const int AppLength = __APP_LENGTH__;
+  const int IconLength = __ICON_LENGTH__;
+  const string AppHash = "__APP_HASH__";
+  static readonly string[] AppChunks = new string[] { __APP_CHUNKS__ };
+  static readonly string[] IconChunks = new string[] { __ICON_CHUNKS__ };
+
+  public InstallerForm() {
+    Text = "ThreeFingerDrag Installer";
+    Width = 650; Height = 270;
+    StartPosition = FormStartPosition.CenterScreen;
+    FormBorderStyle = FormBorderStyle.FixedDialog;
+    MaximizeBox = false;
+    Icon = LoadIcon();
+
+    Label title = new Label();
+    title.Text = "ThreeFingerDrag for Windows";
+    title.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
+    title.Left = 24; title.Top = 22; title.Width = 580; title.Height = 34;
+    Controls.Add(title);
+
+    Label description = new Label();
+    description.Text = "Install or update the three-finger drag utility.";
+    description.Left = 26; description.Top = 62; description.Width = 580; description.Height = 28;
+    Controls.Add(description);
+
+    Label pathLabel = new Label();
+    pathLabel.Text = "Install path";
+    pathLabel.Left = 26; pathLabel.Top = 108; pathLabel.Width = 80;
+    Controls.Add(pathLabel);
+
+    pathBox.Left = 106; pathBox.Top = 104; pathBox.Width = 390;
+    pathBox.Text = @"D:\MyApp\ThreeFingerDrag";
+    Controls.Add(pathBox);
+
+    browse.Text = "Browse";
+    browse.Left = 508; browse.Top = 102; browse.Width = 82;
+    browse.Click += delegate { ChoosePath(); };
+    Controls.Add(browse);
+
+    install.Text = "Install / Update";
+    install.Left = 402; install.Top = 160; install.Width = 188; install.Height = 38;
+    install.Click += delegate { DoInstall(); };
+    Controls.Add(install);
+
+    status.Left = 26; status.Top = 168; status.Width = 360; status.Height = 48;
+    status.Text = "Ready";
+    Controls.Add(status);
+  }
+
+  Icon LoadIcon() {
+    try {
+      using (MemoryStream stream = new MemoryStream(GetIconBytes())) return new Icon(stream);
+    } catch { return SystemIcons.Application; }
+  }
+
+  byte[] GetAppBytes() {
+    byte[] bytes = Convert.FromBase64String(string.Concat(AppChunks));
+    ValidateBytes(bytes);
+    if (Hash(bytes) != AppHash) throw new Exception("Embedded app checksum failed.");
+    return bytes;
+  }
+
+  byte[] GetIconBytes() {
+    byte[] bytes = Convert.FromBase64String(string.Concat(IconChunks));
+    if (bytes.Length != IconLength) throw new Exception("Embedded icon checksum failed.");
+    return bytes;
+  }
+
+  static string Hash(byte[] bytes) {
+    using (SHA256 sha = SHA256.Create()) {
+      byte[] hash = sha.ComputeHash(bytes);
+      char[] text = new char[hash.Length * 2];
+      const string alphabet = "0123456789abcdef";
+      for (int i = 0; i < hash.Length; i++) {
+        text[i * 2] = alphabet[hash[i] >> 4];
+        text[i * 2 + 1] = alphabet[hash[i] & 15];
+      }
+      return new string(text);
+    }
+  }
+
+  static void ValidateBytes(byte[] bytes) {
+    if (bytes == null || bytes.Length != AppLength || bytes.Length < 2 ||
+        bytes[0] != 0x4D || bytes[1] != 0x5A) {
+      throw new Exception("The embedded app is not a valid executable.");
+    }
+  }
+
+  void ChoosePath() {
+    using (FolderBrowserDialog dialog = new FolderBrowserDialog()) {
+      dialog.Description = "Choose the ThreeFingerDrag install directory";
+      dialog.SelectedPath = pathBox.Text;
+      if (dialog.ShowDialog(this) == DialogResult.OK) pathBox.Text = dialog.SelectedPath;
+    }
+  }
+
+  void DoInstall() {
+    install.Enabled = false;
+    try {
+      string directory = pathBox.Text.Trim().Trim('"');
+      if (directory.Length == 0) throw new Exception("Install path cannot be empty.");
+      byte[] app = GetAppBytes();
+      byte[] icon = GetIconBytes();
+      StopOldProcess();
+      Directory.CreateDirectory(directory);
+      string appPath = Path.Combine(directory, "ThreeFingerDrag.exe");
+      string iconPath = Path.Combine(directory, "ThreeFingerDrag.ico");
+      string temporaryPath = appPath + ".new";
+      File.WriteAllBytes(temporaryPath, app);
+      byte[] check = File.ReadAllBytes(temporaryPath);
+      ValidateBytes(check);
+      if (Hash(check) != AppHash) throw new Exception("Written app checksum failed.");
+      if (File.Exists(appPath)) File.Delete(appPath);
+      File.Move(temporaryPath, appPath);
+      File.WriteAllBytes(iconPath, icon);
+      Clean(directory);
+      CreateShortcut(appPath, iconPath);
+      status.Text = "Installed: " + directory;
+      MessageBox.Show(this,
+        "Installation complete. Start ThreeFingerDrag from the desktop shortcut.",
+        "ThreeFingerDrag Installer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+      Close();
+    } catch (Exception exception) {
+      status.Text = "Installation failed";
+      MessageBox.Show(this, exception.ToString(), "Installation failed",
+        MessageBoxButtons.OK, MessageBoxIcon.Error);
+      install.Enabled = true;
+    }
+  }
+
+  void StopOldProcess() {
+    foreach (Process process in Process.GetProcessesByName("ThreeFingerDrag")) {
+      try { process.Kill(); process.WaitForExit(3000); } catch { }
+    }
+  }
+
+  void Clean(string directory) {
+    string[] files = { "ThreeFingerDrag_Tech_v9.ico", "ThreeFingerDrag_v8.ico", "ThreeFingerDrag.exe.new" };
+    foreach (string name in files) {
+      try {
+        string path = Path.Combine(directory, name);
+        if (File.Exists(path)) File.Delete(path);
+      } catch { }
+    }
+    try {
+      string logs = Path.Combine(directory, "logs");
+      if (Directory.Exists(logs)) Directory.Delete(logs, true);
+    } catch { }
+  }
+
+  void CreateShortcut(string appPath, string iconPath) {
+    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    string path = Path.Combine(desktop, "ThreeFingerDrag.lnk");
+    try { if (File.Exists(path)) File.Delete(path); } catch { }
+    Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+    object shell = Activator.CreateInstance(shellType);
+    object shortcut = shellType.InvokeMember("CreateShortcut",
+      System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { path });
+    Type shortcutType = shortcut.GetType();
+    shortcutType.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty,
+      null, shortcut, new object[] { appPath });
+    shortcutType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty,
+      null, shortcut, new object[] { Path.GetDirectoryName(appPath) });
+    shortcutType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty,
+      null, shortcut, new object[] { iconPath + ",0" });
+    shortcutType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty,
+      null, shortcut, new object[] { "ThreeFingerDrag for Windows" });
+    shortcutType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod,
+      null, shortcut, null);
+  }
+}
