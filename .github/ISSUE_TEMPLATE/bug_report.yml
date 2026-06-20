@@ -1,36 +1,36 @@
-name: Bug report
-description: Report a reproducible problem or touchpad compatibility issue.
-title: "[Bug]: "
+name: 缺陷报告 / Bug report
+description: 报告可复现问题或触摸板兼容性问题 / Report a reproducible problem or touchpad compatibility issue.
+title: "[Bug / 缺陷]: "
 labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Please remove personal device identifiers from logs before posting.
+      value: 提交前请删除日志中的个人设备标识符。/ Remove personal device identifiers from logs before posting.
   - type: input
     id: windows
     attributes:
-      label: Windows version
+      label: Windows 版本 / Windows version
     validations:
       required: true
   - type: input
     id: device
     attributes:
-      label: Laptop and touchpad model
+      label: 笔记本与触摸板型号 / Laptop and touchpad model
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Reproduction steps
+      label: 复现步骤 / Reproduction steps
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior
+      label: 预期行为 / Expected behavior
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Diagnostic output
+      label: 诊断输出 / Diagnostic output
