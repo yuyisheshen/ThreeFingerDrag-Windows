@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace ThreeFingerDrag {
@@ -15,8 +16,13 @@ namespace ThreeFingerDrag {
     const int SM_CXVIRTUALSCREEN = 78;
     const int SM_CYVIRTUALSCREEN = 79;
     const uint INPUT_MOUSE = 0;
+    const uint MOUSEEVENTF_MOVE = 1;
     const uint MOUSEEVENTF_LEFTDOWN = 2;
     const uint MOUSEEVENTF_LEFTUP = 4;
+    const uint MOUSEEVENTF_MOVE_NOCOALESCE = 0x2000;
+    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const uint TOKEN_QUERY = 0x0008;
+    const int TOKEN_ELEVATION_CLASS = 20;
 
     public static int ScreenWidth {
       get { return Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN)); }
@@ -66,9 +72,41 @@ namespace ThreeFingerDrag {
     [DllImport("user32.dll", SetLastError = true)]
     static extern uint SendInput(uint count, INPUT[] inputs, int size);
 
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(
+      IntPtr tokenHandle,
+      int tokenInformationClass,
+      out TOKEN_ELEVATION tokenInformation,
+      int tokenInformationLength,
+      out int returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+
     public static void MoveBy(int dx, int dy) {
-      POINT point;
-      if (GetCursorPos(out point)) SetCursorPos(point.X + dx, point.Y + dy);
+      if (dx == 0 && dy == 0) return;
+
+      INPUT input = new INPUT();
+      input.type = INPUT_MOUSE;
+      input.mi.dx = dx;
+      input.mi.dy = dy;
+      input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_MOVE_NOCOALESCE;
+      if (SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT))) == 0) {
+        POINT point;
+        if (GetCursorPos(out point)) SetCursorPos(point.X + dx, point.Y + dy);
+      }
     }
     public static void LeftDown() { Mouse(MOUSEEVENTF_LEFTDOWN); }
     public static void LeftUp() { Mouse(MOUSEEVENTF_LEFTUP); }
@@ -78,6 +116,71 @@ namespace ThreeFingerDrag {
       input.type = INPUT_MOUSE;
       input.mi.dwFlags = flags;
       SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    public static bool IsCurrentProcessElevated() {
+      IntPtr token;
+      if (!OpenProcessToken(Process.GetCurrentProcess().Handle, TOKEN_QUERY, out token)) return false;
+      try {
+        TOKEN_ELEVATION elevation;
+        int returned;
+        if (!GetTokenInformation(token, TOKEN_ELEVATION_CLASS, out elevation,
+            Marshal.SizeOf(typeof(TOKEN_ELEVATION)), out returned)) return false;
+        return elevation.TokenIsElevated != 0;
+      } finally {
+        CloseHandle(token);
+      }
+    }
+
+    public static bool ForegroundWindowRequiresElevation() {
+      if (IsCurrentProcessElevated()) return false;
+
+      IntPtr hwnd = GetForegroundWindow();
+      if (hwnd == IntPtr.Zero) return false;
+
+      uint processId;
+      GetWindowThreadProcessId(hwnd, out processId);
+      if (processId == 0 || processId == (uint)Process.GetCurrentProcess().Id) return false;
+
+      bool known;
+      int error;
+      bool elevated = TryIsProcessElevated(processId, out known, out error);
+      if (known) return elevated;
+      return error == 5;
+    }
+
+    static bool TryIsProcessElevated(uint processId, out bool known, out int error) {
+      known = false;
+      error = 0;
+      IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+      if (process == IntPtr.Zero) {
+        error = Marshal.GetLastWin32Error();
+        return false;
+      }
+
+      try {
+        IntPtr token;
+        if (!OpenProcessToken(process, TOKEN_QUERY, out token)) {
+          error = Marshal.GetLastWin32Error();
+          return false;
+        }
+
+        try {
+          TOKEN_ELEVATION elevation;
+          int returned;
+          if (!GetTokenInformation(token, TOKEN_ELEVATION_CLASS, out elevation,
+              Marshal.SizeOf(typeof(TOKEN_ELEVATION)), out returned)) {
+            error = Marshal.GetLastWin32Error();
+            return false;
+          }
+          known = true;
+          return elevation.TokenIsElevated != 0;
+        } finally {
+          CloseHandle(token);
+        }
+      } finally {
+        CloseHandle(process);
+      }
     }
   }
 
@@ -136,5 +239,10 @@ namespace ThreeFingerDrag {
     public int dx, dy;
     public uint mouseData, dwFlags, time;
     public IntPtr dwExtraInfo;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct TOKEN_ELEVATION {
+    public int TokenIsElevated;
   }
 }

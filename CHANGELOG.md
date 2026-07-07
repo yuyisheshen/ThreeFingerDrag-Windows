@@ -10,6 +10,18 @@ All notable changes to this project are documented in this file.
 
 ## 简体中文
 
+### [1.1.0] - 2026-07-07
+
+#### 新增
+
+- 当三指拖移目标是管理员权限窗口、且 ThreeFingerDrag 当前不是管理员权限时，按需弹出提示。
+- 提示窗口提供一键以管理员权限重启当前 ThreeFingerDrag 的按钮。
+
+#### 修复
+
+- 使用 `SendInput` 相对鼠标移动事件提升 Windows Terminal、Windows 设置等现代界面的拖移兼容性。
+- 累积亚像素移动余量，改善慢速三指拖移的连续性。
+
 ### [1.0.0] - 2026-06-20
 
 #### 新增
@@ -34,6 +46,18 @@ All notable changes to this project are documented in this file.
 ---
 
 ## English
+
+### [1.1.0] - 2026-07-07
+
+#### Added
+
+- Show an elevation prompt only when the active drag target is an administrator window and ThreeFingerDrag is not already elevated.
+- Add a one-click button to restart the current ThreeFingerDrag executable as administrator.
+
+#### Fixed
+
+- Use relative `SendInput` mouse movement events for better drag compatibility with modern surfaces such as Windows Terminal and Windows Settings.
+- Carry sub-pixel movement remainders to make slow three-finger drags smoother.
 
 ### [1.0.0] - 2026-06-20
 

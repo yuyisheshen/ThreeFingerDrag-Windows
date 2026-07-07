@@ -47,6 +47,7 @@ ThreeFingerDrag 通过 Windows HID Raw Input API 读取触摸点。当触摸板�
 - 点击“隐藏到托盘”会关闭并释放设置窗口，但三指拖移核心仍然运行。
 - 双击托盘图标可重新显示设置窗口。
 - 可在主窗口或托盘菜单中启用、暂停或退出程序。
+- 如果当前拖移目标需要管理员权限，程序只会在此时弹出提示，并提供一键以管理员权限重启当前 ThreeFingerDrag 的按钮。
 
 ThreeFingerDrag 启用时，可能与 Windows 自带的三指切换应用等手势冲突。需要使用 Windows 原生三指手势时，请先暂停 ThreeFingerDrag。
 
@@ -157,6 +158,7 @@ The installer supports in-place updates. You do not need to uninstall an older v
 - Use **Hide to tray** to close and dispose the settings window while keeping the drag engine active.
 - Double-click the tray icon to show the settings window again.
 - Enable, pause, or exit the app from the main window or tray menu.
+- If the active drag target requires administrator privileges, the app prompts only at that moment and offers a one-click button to restart the current ThreeFingerDrag executable as administrator.
 
 When ThreeFingerDrag is enabled, it may compete with native Windows three-finger gestures such as switching apps. Pause ThreeFingerDrag when you want to use the native Windows gesture.
 

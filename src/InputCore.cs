@@ -6,13 +6,19 @@ using System.Windows.Forms;
 namespace ThreeFingerDrag {
   sealed class DragController {
     readonly Logger logger;
+    readonly Func<bool> adminPrompt;
     bool down;
     DateTime last = DateTime.MinValue;
     double? lastX;
     double? lastY;
+    double carryX;
+    double carryY;
     public double Scale = 1.0;
 
-    public DragController(Logger logger) { this.logger = logger; }
+    public DragController(Logger logger, Func<bool> adminPrompt) {
+      this.logger = logger;
+      this.adminPrompt = adminPrompt;
+    }
     public bool IsDown { get { return down; } }
 
     public void Handle(TouchFrame frame) {
@@ -20,6 +26,7 @@ namespace ThreeFingerDrag {
       if (frame.Contacts.Count != 3) {
         Release("contacts=" + frame.Contacts.Count);
         lastX = lastY = null;
+        carryX = carryY = 0;
         return;
       }
 
@@ -32,6 +39,14 @@ namespace ThreeFingerDrag {
       y /= 3;
 
       if (!down) {
+        if (Native.ForegroundWindowRequiresElevation()) {
+          lastX = lastY = null;
+          carryX = carryY = 0;
+          if (adminPrompt != null && adminPrompt()) {
+            logger.Info("Admin permission prompt shown");
+          }
+          return;
+        }
         down = true;
         lastX = x;
         lastY = y;
@@ -45,11 +60,15 @@ namespace ThreeFingerDrag {
         return;
       }
 
-      int dx = (int)Math.Round((x - lastX.Value) * Native.ScreenWidth * Scale);
-      int dy = (int)Math.Round((y - lastY.Value) * Native.ScreenHeight * Scale);
+      double dx = (x - lastX.Value) * Native.ScreenWidth * Scale + carryX;
+      double dy = (y - lastY.Value) * Native.ScreenHeight * Scale + carryY;
+      int moveX = (int)Math.Round(dx);
+      int moveY = (int)Math.Round(dy);
+      carryX = dx - moveX;
+      carryY = dy - moveY;
       lastX = x;
       lastY = y;
-      if (dx != 0 || dy != 0) Native.MoveBy(dx, dy);
+      if (moveX != 0 || moveY != 0) Native.MoveBy(moveX, moveY);
     }
 
     public void ReleaseIfStale() {
@@ -63,6 +82,7 @@ namespace ThreeFingerDrag {
     void Release(string reason) {
       if (!down) return;
       down = false;
+      carryX = carryY = 0;
       logger.Info("Drag release: " + reason);
       Native.LeftUp();
     }
