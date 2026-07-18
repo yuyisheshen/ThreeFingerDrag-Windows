@@ -8,11 +8,18 @@ namespace ThreeFingerDrag {
     readonly Logger logger;
     readonly Func<bool> adminPrompt;
     bool down;
+    bool textSelection;
+    bool awaitingTextContinuation;
     DateTime last = DateTime.MinValue;
+    DateTime textContinuationDeadline = DateTime.MinValue;
     double? lastX;
     double? lastY;
     double carryX;
     double carryY;
+    int screenWidth = 1;
+    int screenHeight = 1;
+    const int StaleMilliseconds = 180;
+    const int TextContinuationMilliseconds = 2000;
     public double Scale = 1.0;
 
     public DragController(Logger logger, Func<bool> adminPrompt) {
@@ -21,22 +28,35 @@ namespace ThreeFingerDrag {
     }
     public bool IsDown { get { return down; } }
 
-    public void Handle(TouchFrame frame) {
-      last = DateTime.UtcNow;
-      if (frame.Contacts.Count != 3) {
-        Release("contacts=" + frame.Contacts.Count);
-        lastX = lastY = null;
-        carryX = carryY = 0;
+    public void Handle(List<TouchContact> contacts) {
+      DateTime now = DateTime.UtcNow;
+      last = now;
+      if (contacts.Count != 3) {
+        if (down && textSelection) BeginTextContinuation(now, "contacts=" + contacts.Count);
+        else Release("contacts=" + contacts.Count);
         return;
       }
 
       double x = 0, y = 0;
-      foreach (TouchContact contact in frame.Contacts) {
+      foreach (TouchContact contact in contacts) {
         x += contact.NX;
         y += contact.NY;
       }
       x /= 3;
       y /= 3;
+
+      if (awaitingTextContinuation) {
+        if (now >= textContinuationDeadline) {
+          Release("text continuation timeout");
+          return;
+        }
+        awaitingTextContinuation = false;
+        lastX = x;
+        lastY = y;
+        carryX = carryY = 0;
+        logger.Info("Text selection continued");
+        return;
+      }
 
       if (!down) {
         if (Native.ForegroundWindowRequiresElevation()) {
@@ -48,9 +68,14 @@ namespace ThreeFingerDrag {
           return;
         }
         down = true;
+        textSelection = Native.IsTextSelectionCursor();
+        screenWidth = Native.ScreenWidth;
+        screenHeight = Native.ScreenHeight;
         lastX = x;
         lastY = y;
-        logger.Info("Three fingers down: drag start");
+        logger.Info(textSelection
+          ? "Three fingers down: text selection start"
+          : "Three fingers down: drag start");
         Native.LeftDown();
         return;
       }
@@ -60,8 +85,8 @@ namespace ThreeFingerDrag {
         return;
       }
 
-      double dx = (x - lastX.Value) * Native.ScreenWidth * Scale + carryX;
-      double dy = (y - lastY.Value) * Native.ScreenHeight * Scale + carryY;
+      double dx = (x - lastX.Value) * screenWidth * Scale + carryX;
+      double dy = (y - lastY.Value) * screenHeight * Scale + carryY;
       int moveX = (int)Math.Round(dx);
       int moveY = (int)Math.Round(dy);
       carryX = dx - moveX;
@@ -72,16 +97,39 @@ namespace ThreeFingerDrag {
     }
 
     public void ReleaseIfStale() {
-      if (down && DateTime.UtcNow - last > TimeSpan.FromMilliseconds(180)) {
-        Release("timeout");
+      if (!down) return;
+      DateTime now = DateTime.UtcNow;
+      if (awaitingTextContinuation) {
+        if (now >= textContinuationDeadline) Release("text continuation timeout");
+        return;
       }
+      if (now - last <= TimeSpan.FromMilliseconds(StaleMilliseconds)) return;
+      if (!textSelection) {
+        Release("timeout");
+        return;
+      }
+      BeginTextContinuation(last, "input timeout");
+      if (now >= textContinuationDeadline) Release("text continuation timeout");
     }
 
     public void ForceRelease(string reason) { Release(reason); }
 
+    void BeginTextContinuation(DateTime started, string reason) {
+      if (awaitingTextContinuation) return;
+      awaitingTextContinuation = true;
+      textContinuationDeadline = started.AddMilliseconds(TextContinuationMilliseconds);
+      lastX = lastY = null;
+      carryX = carryY = 0;
+      logger.Info("Text selection waiting for continuation: " + reason);
+    }
+
     void Release(string reason) {
       if (!down) return;
       down = false;
+      textSelection = false;
+      awaitingTextContinuation = false;
+      textContinuationDeadline = DateTime.MinValue;
+      lastX = lastY = null;
       carryX = carryY = 0;
       logger.Info("Drag release: " + reason);
       Native.LeftUp();
@@ -151,7 +199,7 @@ namespace ThreeFingerDrag {
 
     void EnsureBuffer(int needed) {
       if (capacity >= needed) return;
-      int next = Math.Max(needed, capacity == 0 ? 4096 : capacity * 2);
+      int next = Math.Max(needed, capacity == 0 ? 256 : capacity * 2);
       IntPtr replacement = Marshal.AllocHGlobal(next);
       if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
       buffer = replacement;
@@ -188,11 +236,11 @@ namespace ThreeFingerDrag {
 
         int offset = Marshal.SizeOf(typeof(RAWINPUTHEADER)) + Marshal.SizeOf(typeof(RAWHID));
         for (uint i = 0; i < hid.dwCount; i++) {
-          TouchFrame frame = device.Parse(
+          List<TouchContact> contacts = device.Parse(
             IntPtr.Add(buffer, offset + (int)(i * hid.dwSizeHid)), (int)hid.dwSizeHid);
-          if (frame == null) continue;
-          ThrottledStatus("Running. Contacts: " + frame.Contacts.Count + "; reports: " + rawReports);
-          drag.Handle(frame);
+          if (contacts == null) continue;
+          ThrottledRunningStatus(contacts.Count);
+          drag.Handle(contacts);
           if (drag.IsDown && !staleTimer.Enabled) staleTimer.Start();
           if (!drag.IsDown && staleTimer.Enabled) staleTimer.Stop();
         }
@@ -206,6 +254,12 @@ namespace ThreeFingerDrag {
       if ((DateTime.UtcNow - lastStatus).TotalMilliseconds < 800) return;
       lastStatus = DateTime.UtcNow;
       statusSink(text);
+    }
+
+    void ThrottledRunningStatus(int contactCount) {
+      if ((DateTime.UtcNow - lastStatus).TotalMilliseconds < 800) return;
+      lastStatus = DateTime.UtcNow;
+      statusSink("Running. Contacts: " + contactCount + "; reports: " + rawReports);
     }
 
     public void Dispose() {
@@ -234,6 +288,8 @@ namespace ThreeFingerDrag {
     const int HidOk = 0x00110000;
     IntPtr preparsed;
     readonly List<FingerLink> links;
+    readonly List<TouchContact> contacts = new List<TouchContact>(5);
+    readonly ushort[] usages = new ushort[16];
     readonly Logger logger;
     bool disposed;
     public bool Ok;
@@ -277,8 +333,8 @@ namespace ThreeFingerDrag {
       return new HidDevice(data, links, logger, links.Count > 0);
     }
 
-    public TouchFrame Parse(IntPtr report, int length) {
-      List<TouchContact> contacts = new List<TouchContact>(5);
+    public List<TouchContact> Parse(IntPtr report, int length) {
+      contacts.Clear();
       foreach (FingerLink link in links) {
         bool tip;
         if (TryTip(report, length, link.Id, out tip) && !tip) continue;
@@ -292,11 +348,11 @@ namespace ThreeFingerDrag {
       }
 
       int count;
-      if (contacts.Count == 0 &&
+      if (logger.Verbose && contacts.Count == 0 &&
           TryValue(report, length, DigitizerPage, 0, ContactCount, out count) && count > 0) {
         logger.Diagnostic("ContactCount=" + count + " but parsed contacts=0");
       }
-      return contacts.Count > 0 ? new TouchFrame(contacts) : null;
+      return contacts.Count > 0 ? contacts : null;
     }
 
     bool TryValue(IntPtr report, int length, ushort page, ushort link, ushort usage, out int value) {
@@ -308,7 +364,6 @@ namespace ThreeFingerDrag {
     }
 
     bool TryTip(IntPtr report, int length, ushort link, out bool down) {
-      ushort[] usages = new ushort[16];
       uint count = (uint)usages.Length;
       int status = Native.HidP_GetUsages(HIDP_REPORT_TYPE.HidP_Input,
         DigitizerPage, link, usages, ref count, preparsed, report, length);
@@ -397,7 +452,7 @@ namespace ThreeFingerDrag {
     }
   }
 
-  sealed class TouchContact {
+  struct TouchContact {
     public readonly int Id, X, Y;
     readonly FingerLink link;
     public TouchContact(int id, int x, int y, FingerLink link) {
@@ -412,8 +467,4 @@ namespace ThreeFingerDrag {
     }
   }
 
-  sealed class TouchFrame {
-    public readonly List<TouchContact> Contacts;
-    public TouchFrame(List<TouchContact> contacts) { Contacts = contacts; }
-  }
 }

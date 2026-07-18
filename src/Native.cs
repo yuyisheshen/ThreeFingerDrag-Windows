@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace ThreeFingerDrag {
@@ -23,6 +22,11 @@ namespace ThreeFingerDrag {
     const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     const uint TOKEN_QUERY = 0x0008;
     const int TOKEN_ELEVATION_CLASS = 20;
+    const int CURSOR_SHOWING = 0x00000001;
+    const int IDC_IBEAM = 32513;
+    static readonly int InputSize = Marshal.SizeOf(typeof(INPUT));
+    static readonly int CursorInfoSize = Marshal.SizeOf(typeof(CURSORINFO));
+    static readonly IntPtr IBeamCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_IBEAM));
 
     public static int ScreenWidth {
       get { return Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN)); }
@@ -70,7 +74,16 @@ namespace ThreeFingerDrag {
     static extern int GetSystemMetrics(int index);
 
     [DllImport("user32.dll", SetLastError = true)]
-    static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    static extern uint SendInput(uint count, ref INPUT input, int size);
+
+    [DllImport("user32.dll")]
+    static extern bool GetCursorInfo(ref CURSORINFO cursorInfo);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr LoadCursor(IntPtr instance, IntPtr cursorName);
+
+    [DllImport("imm32.dll")]
+    static extern bool ImmDisableIME(uint threadId);
 
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
@@ -80,6 +93,12 @@ namespace ThreeFingerDrag {
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentProcessId();
 
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
@@ -103,7 +122,7 @@ namespace ThreeFingerDrag {
       input.mi.dx = dx;
       input.mi.dy = dy;
       input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_MOVE_NOCOALESCE;
-      if (SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT))) == 0) {
+      if (SendInput(1, ref input, InputSize) == 0) {
         POINT point;
         if (GetCursorPos(out point)) SetCursorPos(point.X + dx, point.Y + dy);
       }
@@ -115,12 +134,23 @@ namespace ThreeFingerDrag {
       INPUT input = new INPUT();
       input.type = INPUT_MOUSE;
       input.mi.dwFlags = flags;
-      SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT)));
+      SendInput(1, ref input, InputSize);
+    }
+
+    public static bool IsTextSelectionCursor() {
+      CURSORINFO info = new CURSORINFO();
+      info.cbSize = CursorInfoSize;
+      return IBeamCursor != IntPtr.Zero && GetCursorInfo(ref info) &&
+        (info.flags & CURSOR_SHOWING) != 0 && info.hCursor == IBeamCursor;
+    }
+
+    public static void DisableImeForProcess() {
+      ImmDisableIME(uint.MaxValue);
     }
 
     public static bool IsCurrentProcessElevated() {
       IntPtr token;
-      if (!OpenProcessToken(Process.GetCurrentProcess().Handle, TOKEN_QUERY, out token)) return false;
+      if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out token)) return false;
       try {
         TOKEN_ELEVATION elevation;
         int returned;
@@ -140,7 +170,7 @@ namespace ThreeFingerDrag {
 
       uint processId;
       GetWindowThreadProcessId(hwnd, out processId);
-      if (processId == 0 || processId == (uint)Process.GetCurrentProcess().Id) return false;
+      if (processId == 0 || processId == GetCurrentProcessId()) return false;
 
       bool known;
       int error;
@@ -230,6 +260,13 @@ namespace ThreeFingerDrag {
 
   [StructLayout(LayoutKind.Sequential)]
   struct POINT { public int X, Y; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct CURSORINFO {
+    public int cbSize, flags;
+    public IntPtr hCursor;
+    public POINT screenPosition;
+  }
 
   [StructLayout(LayoutKind.Sequential)]
   struct INPUT { public uint type; public MOUSEINPUT mi; }

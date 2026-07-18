@@ -15,6 +15,9 @@ namespace ThreeFingerDrag {
         return;
       }
 
+      // No app surface accepts text input. Disable IME before the first top-level
+      // window is created so third-party input-method modules are not injected.
+      Native.DisableImeForProcess();
       Application.EnableVisualStyles();
       Application.SetCompatibleTextRenderingDefault(false);
       Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) {

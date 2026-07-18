@@ -42,7 +42,8 @@ ThreeFingerDrag 通过 Windows HID Raw Input API 读取触摸点。当触摸板�
 
 - 将三根手指同时放到触摸板上。
 - 移动三根手指，即可拖动当前窗口、文件或选中的对象。
-- 抬起任意一根手指即可释放拖移。
+- 窗口、文件和其他非文本拖移：抬起任意一根手指即可释放拖移。
+- 文本选择：抬起三指后 2 秒内重新放下三指，可从当前选区继续选择；重新落下时不会把已选文本拖走。
 - 使用“灵敏度”调节指针移动幅度。
 - 点击“隐藏到托盘”会关闭并释放设置窗口，但三指拖移核心仍然运行。
 - 双击托盘图标可重新显示设置窗口。
@@ -64,7 +65,10 @@ ThreeFingerDrag 启用时，可能与 Windows 自带的三指切换应用等手�
 ### 性能设计
 
 - 单实例后台进程
-- 复用 Raw Input 非托管缓冲区
+- 复用 Raw Input 非托管缓冲区、HID 触点集合和 Tip Switch 数组
+- 鼠标输入不为每次移动创建临时数组
+- 权限检查使用 Windows 当前进程伪句柄，不累积待回收的进程句柄
+- 程序启动时禁用无需使用的进程级 IME，避免第三方输入法模块常驻
 - 设备断开或程序退出时释放 HID preparsed data
 - 只在拖移期间运行释放检测定时器
 - 设置窗口隐藏时不刷新状态和日志
@@ -153,7 +157,8 @@ The installer supports in-place updates. You do not need to uninstall an older v
 
 - Place exactly three fingers on the touchpad.
 - Move all three fingers to drag the focused window, file, or selected object.
-- Lift any finger to release the drag.
+- Window, file, and other non-text drags release when any finger is lifted.
+- For text selection, place three fingers again within two seconds of lifting them to continue the current selection without dragging the selected text.
 - Use **Sensitivity** to adjust pointer movement.
 - Use **Hide to tray** to close and dispose the settings window while keeping the drag engine active.
 - Double-click the tray icon to show the settings window again.
@@ -175,7 +180,10 @@ Logs are stored under the selected installation directory in `logs\ThreeFingerDr
 ### Performance design
 
 - Single-instance background process
-- Reused unmanaged Raw Input buffer
+- Reused unmanaged Raw Input buffer, HID contact collection, and Tip Switch array
+- Mouse input does not allocate a temporary array for every move
+- Elevation checks use the Windows current-process pseudo handle instead of accumulating process handles for later GC
+- The unused process-wide IME is disabled at startup, avoiding resident third-party input-method modules
 - HID preparsed data released when devices disconnect or the app exits
 - Drag release timer runs only while a drag is active
 - Hidden settings UI does not receive status or log updates
