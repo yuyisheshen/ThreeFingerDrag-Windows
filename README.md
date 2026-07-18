@@ -2,6 +2,8 @@
 
 [简体中文](#简体中文) | [English](#english)
 
+**当前版本 / Current release: [v1.2.0](https://github.com/yuyisheshen/ThreeFingerDrag-Windows/releases/tag/v1.2.0)**
+
 ---
 
 ## 简体中文
